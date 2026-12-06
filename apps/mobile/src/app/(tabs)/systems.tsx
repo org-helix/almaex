@@ -12,7 +12,7 @@ import { motion as timing, radius, space } from '../../lib/theme';
 export default function Systems() {
   const { t, user } = useApp();
   const wide = useWide();
-  const columns = Math.max(2, useColumns(185, 5, (wide ? 256 : 0) + space(10)));
+  const columns = Math.max(2, useColumns(185, 5, (wide ? 108 : 0) + space(10)));
   const shelf = methodsForGoals(user?.profile?.goals ?? []);
 
   return (

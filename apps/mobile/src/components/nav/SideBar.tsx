@@ -1,6 +1,7 @@
 /**
- * The tab bar of wide screens: a floating panel on the left, off the edges, with the app's
- * name on top and Settings at the bottom. A red mark slides to the open section, and water
+ * The tab bar of wide screens: a navigation rail (icon over a short label, as Keep or Gmail on
+ * tablets) floating on the left, off the edges, with the app's icon on top and Settings at the
+ * bottom. It stays narrow so the notes list and the editor get the width. A red mark slides to the open section, and water
  * rests at the bottom, its surface always moving (as on the computer).
  */
 import type { BottomTabBarProps } from 'expo-router/build/layouts/Tabs';
@@ -20,7 +21,8 @@ import { useApp } from '../../lib/app';
 import { motion, radius, space } from '../../lib/theme';
 import { Txt } from '../ui';
 
-const ITEM = 48;
+const ITEM = 60;
+const RAIL = 84;
 const BOTTOM = ['settings'];
 
 export function SideBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
@@ -63,16 +65,15 @@ export function SideBar({ state, descriptors, emitter, navigateToTab }: BottomTa
         }}
         style={({ pressed }) => ({
           height: ITEM,
-          flexDirection: 'row',
           alignItems: 'center',
-          gap: space(3),
-          paddingHorizontal: space(3),
+          justifyContent: 'center',
+          gap: 2,
           borderRadius: radius.md,
           backgroundColor: focused ? colors.selected : pressed ? colors.fill : 'transparent',
         })}
       >
-        {options.tabBarIcon?.({ focused, color, size: 20 })}
-        <Txt variant="label" color={color}>
+        {options.tabBarIcon?.({ focused, color, size: 22 })}
+        <Txt variant="caption" color={color} numberOfLines={1} style={{ fontSize: 11, maxWidth: RAIL - space(2) }}>
           {label}
         </Txt>
       </Pressable>
@@ -85,20 +86,19 @@ export function SideBar({ state, descriptors, emitter, navigateToTab }: BottomTa
   return (
     <View
       style={{
-        width: 232,
+        width: RAIL,
         margin: space(3),
         marginTop: insets.top + space(3),
         marginBottom: insets.bottom + space(3),
-        padding: space(3),
+        padding: space(1.5),
         borderRadius: radius.lg,
         backgroundColor: colors.panel,
         overflow: 'hidden',
       }}
     >
       <Water />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space(2), padding: space(2), marginBottom: space(4) }}>
-        <Image source={require('../../../assets/icon.png')} style={{ width: 32, height: 32 }} accessibilityIgnoresInvertColors />
-        <Txt variant="titleS">{t.appName}</Txt>
+      <View style={{ alignItems: 'center', paddingVertical: space(2), marginBottom: space(3) }}>
+        <Image source={require('../../../assets/icon.png')} style={{ width: 32, height: 32 }} accessibilityLabel={t.appName} accessibilityIgnoresInvertColors />
       </View>
       {/* The tab list and its sliding mark share one positioned box. */}
       <View style={{ flex: 1 }}>
@@ -110,7 +110,7 @@ export function SideBar({ state, descriptors, emitter, navigateToTab }: BottomTa
         {/* Drawn last, so it sits over the selected entry's background. */}
         <Animated.View
           pointerEvents="none"
-          style={[{ position: 'absolute', left: 0, top: 12, width: 3, height: ITEM - 24, borderRadius: 2, backgroundColor: colors.ink.accent, zIndex: 1 }, mark]}
+          style={[{ position: 'absolute', left: 0, top: 16, width: 3, height: ITEM - 32, borderRadius: 2, backgroundColor: colors.ink.accent, zIndex: 1 }, mark]}
         />
       </View>
     </View>

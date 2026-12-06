@@ -4,7 +4,7 @@
  */
 import { sunForHour, sunsetPixels } from '@helix-study/shared';
 import { memo, useMemo, useState, type ReactNode } from 'react';
-import { View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useApp } from '../lib/app';
@@ -83,16 +83,31 @@ export function TwoTone({ lead, accent, size = 'title' }: { lead: string; accent
   );
 }
 
-/** The top of a section: eyebrow, two-tone headline, and the focus timer (beside them when wide). */
+/**
+ * The top of a section: eyebrow, two-tone headline and the focus timer, side by side when the
+ * section is 600 px wide. Narrower (phones upright, the notes pane of tablets), only the timer:
+ * the header already names the section. Phones held sideways (under 500 px high) skip it, so
+ * the content keeps the little height there is.
+ */
 export function SectionHero({ eyebrow, lead, accent }: { eyebrow: string; lead: string; accent: string }) {
   const wide = useWide();
+  const short = useWindowDimensions().height < 500;
+  const [width, setWidth] = useState(0);
+  const row = width >= 600;
+  if (short) return null;
   return (
-    <Animated.View entering={FadeInDown.duration(400)} style={{ flexDirection: wide ? 'row' : 'column-reverse', gap: space(4), alignItems: wide ? 'center' : 'stretch', paddingBottom: space(2) }}>
-      <View style={{ flex: wide ? 1 : undefined, gap: space(1) }}>
-        <Txt variant="eyebrow">{eyebrow}</Txt>
-        <TwoTone lead={lead} accent={accent} />
-      </View>
-      <FocusCard height={wide ? 108 : 100} style={wide ? { width: 320 } : undefined} />
+    <Animated.View
+      entering={FadeInDown.duration(400)}
+      onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
+      style={{ flexDirection: 'row', gap: space(4), alignItems: 'center', paddingBottom: space(2) }}
+    >
+      {row && (
+        <View style={{ flex: 1, gap: space(1) }}>
+          <Txt variant="eyebrow">{eyebrow}</Txt>
+          <TwoTone lead={lead} accent={accent} />
+        </View>
+      )}
+      <FocusCard height={wide ? 108 : 96} style={row ? { width: 320 } : { flex: 1 }} />
     </Animated.View>
   );
 }

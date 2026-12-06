@@ -13,11 +13,13 @@ export const shortDate = (iso: string, lang: string) => new Date(iso).toLocaleDa
 /** A note in the list. Swiping it left shows Edit and Delete. */
 export function NoteRow({
   note,
+  selected,
   onOpen,
   onEdit,
   onDelete,
 }: {
   note: NoteSummary;
+  selected?: boolean;
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -48,7 +50,7 @@ export function NoteRow({
       rightThreshold={48}
       overshootRight={false}
       // The row is a translucent fill: an opaque base keeps the actions hidden until swiped.
-      childrenContainerStyle={{ backgroundColor: colors.canvas, borderRadius: radius.md }}
+      childrenContainerStyle={{ backgroundColor: selected ? colors.selected : colors.canvas, borderRadius: radius.md }}
       renderRightActions={() => (
         <View style={{ flexDirection: 'row' }}>
           {action(t.edit, Pencil, colors.fillHover, colors.text, onEdit)}
@@ -70,12 +72,13 @@ export function NoteRow({
 }
 
 /** Compact title card for the notes grid. */
-export function NoteCard({ note, onOpen, onEdit }: { note: NoteSummary; onOpen: () => void; onEdit: () => void }) {
+export function NoteCard({ note, selected, onOpen, onEdit }: { note: NoteSummary; selected?: boolean; onOpen: () => void; onEdit: () => void }) {
   const { t, colors } = useApp();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={note.title || t.untitled}
+      accessibilityState={selected === undefined ? undefined : { selected }}
       onPress={onOpen}
       onLongPress={onEdit}
       style={({ pressed }) => ({
@@ -84,7 +87,7 @@ export function NoteCard({ note, onOpen, onEdit }: { note: NoteSummary; onOpen: 
         padding: space(4),
         justifyContent: 'center',
         borderRadius: radius.lg,
-        backgroundColor: pressed ? colors.fillHover : colors.panel,
+        backgroundColor: selected ? colors.selected : pressed ? colors.fillHover : colors.panel,
       })}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space(2) }}>
