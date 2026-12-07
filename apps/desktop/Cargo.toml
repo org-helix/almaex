@@ -1,6 +1,6 @@
 [package]
 name = "helix-study"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 description = "almaex for the desktop: notes, planning and study systems, on your own server."
 repository = "https://github.com/org-helix/almaex"
