@@ -16,6 +16,7 @@ mod i18n;
 mod media;
 mod model;
 mod motion;
+mod note_list;
 mod notes;
 mod onboarding;
 mod pdf;

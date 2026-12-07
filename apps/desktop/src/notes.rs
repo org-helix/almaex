@@ -1,6 +1,6 @@
 //! Notes, in three columns like Obsidian: folders (with Recent and the trash), the notes of
-//! the selected place (list or cards), and the open note. Right-click for actions; drag a
-//! note onto a folder to move it.
+//! the selected place by date (list or cards), and the open note. Right-click for actions; drag
+//! a note onto a folder to move it.
 
 use crate::api::{self, Client, Pending};
 use crate::app::{Env, NoteFont};
@@ -10,6 +10,7 @@ use crate::i18n::tr;
 use crate::media;
 use crate::model::{Folder, FolderContent, Note, NoteGraph, NoteSummary, TrashedNote};
 use crate::motion;
+use crate::note_list;
 use crate::rules;
 use crate::tf;
 use crate::theme::{self, pal};
@@ -445,9 +446,11 @@ impl Notes {
     fn places(&mut self, ui: &mut egui::Ui, env: &mut Env) {
         let ctx = ui.ctx().clone();
         let client = env.client.clone();
-        ui.horizontal(|ui| {
-            ui.label(theme::eyebrow(tr("Dossiers", "Folders")));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        header(
+            ui,
+            tr("Dossiers", "Folders"),
+            |_| {},
+            |ui| {
                 if theme::icon_button(ui, Icon::FolderPlus, tr("Nouveau dossier", "New folder"))
                     .clicked()
                 {
@@ -457,9 +460,20 @@ impl Notes {
                     };
                     self.prompt = Some((Prompt::NewFolder(parent), String::new()));
                 }
-            });
-        });
+            },
+        );
+        ui.add_space(8.0);
         let mut go = None;
+        let root = ui::row(
+            ui,
+            Icon::Inbox,
+            tr("Notes", "Notes"),
+            "",
+            self.place == Place::Folder(None),
+        );
+        if root.clicked() {
+            go = Some(Place::Folder(None));
+        }
         if ui::row(
             ui,
             Icon::Clock,
@@ -471,18 +485,12 @@ impl Notes {
         {
             go = Some(Place::Recent);
         }
-        let root = ui::row(
-            ui,
-            Icon::Inbox,
-            tr("Notes", "Notes"),
-            "",
-            self.place == Place::Folder(None),
-        );
-        if root.clicked() {
-            go = Some(Place::Folder(None));
-        }
         self.drop_target(&ctx, &client, &root, None);
         let folders = self.folders.data.clone().unwrap_or_default();
+        if !folders.is_empty() {
+            ui.add_space(12.0);
+            ui.label(theme::eyebrow(tr("Mes dossiers", "My folders")));
+        }
         egui::ScrollArea::vertical().id_salt("folders").max_height(ui.available_height() - 48.0).show(ui, |ui| {
             let mut ancestors = Vec::<f32>::new();
             for (folder, depth) in tree(&folders) {
@@ -500,25 +508,14 @@ impl Notes {
                 if opacity == 0.0 {
                     continue;
                 }
-                ui.horizontal(|ui| {
+                ui.scope(|ui| {
                     ui.multiply_opacity(opacity);
-                    ui.add_space(depth as f32 * 14.0);
                     let selected = self.place == Place::Folder(Some(folder.id.clone()));
-                    if folders.iter().any(|child| child.parent_id.as_deref() == Some(&folder.id)) {
-                        let open = self.expanded.contains(&folder.id);
-                        if theme::icon_button(
-                            ui,
-                            if open { Icon::ChevronDown } else { Icon::ChevronRight },
-                            if open { tr("Replier", "Collapse") } else { tr("Déplier", "Expand") },
-                        ).clicked() {
-                            if open {
-                                self.expanded.remove(&folder.id);
-                            } else {
-                                self.expanded.insert(folder.id.clone());
-                            }
-                        }
+                    let parent = folders.iter().any(|child| child.parent_id.as_deref() == Some(&folder.id));
+                    let (resp, toggled) = folder_row(ui, &folder.name, depth, parent.then_some(open), selected);
+                    if toggled && !self.expanded.remove(&folder.id) {
+                        self.expanded.insert(folder.id.clone());
                     }
-                    let resp = ui::row_sensing(ui, Icon::Folder, &folder.name, "", selected, Sense::click_and_drag());
                     if resp.dragged() {
                         resp.dnd_set_drag_payload(FolderDrag(folder.id.clone()));
                     }
@@ -547,7 +544,7 @@ impl Notes {
                 });
             }
         });
-        ui.add_space(8.0);
+        ui.separator();
         if ui::row(
             ui,
             Icon::Trash,
@@ -643,191 +640,167 @@ impl Notes {
             Place::Trash => self.trash.data.is_none(),
             Place::Folder(_) => self.content.data.is_none(),
         };
-        ui.horizontal(|ui| {
-            ui.label(theme::title(&title));
-            // Only the first load shows; a refresh after a save stays quiet.
-            if loading && notes_empty_before {
-                ui.spinner();
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !matches!(self.place, Place::Trash) {
-                    if theme::icon_button(ui, Icon::Plus, tr("Nouvelle note", "New note")).clicked()
-                    {
-                        let folder = match &self.place {
-                            Place::Folder(id) => id.clone(),
-                            _ => None,
-                        };
-                        let c = client.clone();
-                        self.created = Some(api::spawn(&ctx, move || {
-                            c.post("/api/notes", &json!({ "folderId": folder }))
-                        }));
-                    }
-                    let grid = env.settings.notes_grid;
-                    let (glyph, tip) = if grid {
-                        (Icon::List, tr("Liste", "List"))
-                    } else {
-                        (Icon::LayoutGrid, tr("Grille", "Grid"))
-                    };
-                    if theme::icon_button(ui, glyph, tip).clicked() {
-                        env.settings.notes_grid = !grid;
-                    }
-                }
-            });
-        });
-        ui::error(ui, &error);
-        ui.add_space(4.0);
-
-        if self.place == Place::Trash {
-            self.trash_list(ui, &ctx, &client);
-            return;
-        }
         let notes: Vec<NoteSummary> = match &self.place {
             Place::Recent => self.recent.data.clone().unwrap_or_default(),
-            _ => self
+            Place::Trash => Vec::new(),
+            Place::Folder(_) => self
                 .content
                 .data
                 .as_ref()
                 .map(|c| c.notes.clone())
                 .unwrap_or_default(),
         };
-        let open_id = self.open.as_ref().map(|o| o.id.clone());
+        let trash = self.place == Place::Trash;
         let grid = env.settings.notes_grid;
+        let mut toggle_grid = false;
+        header(
+            ui,
+            &title,
+            |ui| {
+                let (glyph, tip) = if grid {
+                    (Icon::List, tr("Liste", "List"))
+                } else {
+                    (Icon::LayoutGrid, tr("Grille", "Grid"))
+                };
+                toggle_grid = !trash && theme::icon_button(ui, glyph, tip).clicked();
+            },
+            |ui| {
+                if !trash
+                    && theme::icon_button(ui, Icon::Plus, tr("Nouvelle note", "New note")).clicked()
+                {
+                    let folder = match &self.place {
+                        Place::Folder(id) => id.clone(),
+                        _ => None,
+                    };
+                    let c = client.clone();
+                    self.created = Some(api::spawn(&ctx, move || {
+                        c.post("/api/notes", &json!({ "folderId": folder }))
+                    }));
+                }
+            },
+        );
+        if toggle_grid {
+            env.settings.notes_grid = !grid;
+        }
+        ui.vertical_centered(|ui| {
+            // Only the first load shows; a refresh after a save stays quiet.
+            if loading && notes_empty_before {
+                ui.spinner();
+            } else {
+                let n = if trash {
+                    self.trash.data.as_ref().map_or(0, Vec::len)
+                } else {
+                    notes.len()
+                };
+                let label = if n > 1 {
+                    tf!("{n} notes", "{n} notes")
+                } else {
+                    tf!("{n} note", "{n} note")
+                };
+                ui.label(theme::eyebrow(label));
+            }
+        });
+        ui::error(ui, &error);
+        ui.add_space(4.0);
+
+        if trash {
+            self.trash_list(ui, &ctx, &client);
+            return;
+        }
+        // The folder's own subfolders come first, as in a file manager.
+        let subfolders: Vec<Folder> = match &self.place {
+            Place::Folder(Some(id)) => self
+                .folders
+                .data
+                .iter()
+                .flatten()
+                .filter(|f| f.parent_id.as_ref() == Some(id))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        let today = chrono::Local::now().date_naive();
+        let open_id = self.open.as_ref().map(|o| o.id.clone());
         let mut open = None;
+        let mut go = None;
         egui::ScrollArea::vertical()
             .id_salt("notes")
             .show(ui, |ui| {
-                if notes.is_empty() && !loading {
-                    ui.add_space(24.0);
-                    ui.label(theme::muted(tr(
-                        "Rien ici pour l’instant. Créez une note avec +.",
-                        "Nothing here yet. Create a note with +.",
-                    )));
-                }
-                if grid {
-                    let gap = 16.0;
-                    let available = ui.available_width();
-                    let columns = (((available + gap) / (148.0 + gap)).floor() as usize).max(1);
-                    let width = (available - gap * (columns - 1) as f32) / columns as f32;
-                    ui.spacing_mut().item_spacing = vec2(gap, gap);
-                    for row in notes.chunks(columns) {
-                        ui.horizontal(|ui| {
-                            for note in row {
-                                if self.note_card(
-                                    ui,
-                                    env,
-                                    note,
-                                    open_id.as_deref() == Some(&note.id),
-                                    width,
-                                ) {
-                                    open = Some(note.id.clone());
-                                }
-                            }
-                        });
+                for folder in &subfolders {
+                    let resp = folder_row(ui, &folder.name, 0, None, false).0;
+                    if resp.clicked() {
+                        go = Some(folder.id.clone());
                     }
-                } else {
-                    for note in &notes {
-                        if self.note_row(ui, env, note, open_id.as_deref() == Some(&note.id)) {
-                            open = Some(note.id.clone());
+                    self.drop_target(&ctx, &client, &resp, Some(folder.id.clone()));
+                }
+                if notes.is_empty() && subfolders.is_empty() && !loading {
+                    ui.add_space(24.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(theme::muted(tr(
+                            "Rien ici pour l’instant. Créez une note avec +.",
+                            "Nothing here yet. Create a note with +.",
+                        )));
+                    });
+                }
+                let gap = 12.0;
+                let available = ui.available_width();
+                let columns = (((available + gap) / (136.0 + gap)).floor() as usize).max(1);
+                let width = (available - gap * (columns - 1) as f32) / columns as f32;
+                for group in note_list::group(&notes, today) {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(group.title)
+                            .family(theme::semibold())
+                            .color(pal().text),
+                    );
+                    ui.add_space(2.0);
+                    let selected = |note: &NoteSummary| open_id.as_deref() == Some(&note.id);
+                    if grid {
+                        for row in group.notes.chunks(columns) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for note in row.iter().map(|&i| &notes[i]) {
+                                    let date = note_list::date_label(&note.updated_at, today);
+                                    let resp =
+                                        note_list::card(ui, note, &date, selected(note), width)
+                                            .on_hover_text(note_list::title_of(note));
+                                    if self.note_actions(&resp, env, note) {
+                                        open = Some(note.id.clone());
+                                    }
+                                }
+                            });
+                        }
+                    } else {
+                        for (position, note) in group.notes.iter().map(|&i| &notes[i]).enumerate() {
+                            if position > 0 {
+                                ui.separator();
+                            }
+                            let date = note_list::date_label(&note.updated_at, today);
+                            let resp = note_list::row(ui, note, &date, selected(note));
+                            if self.note_actions(&resp, env, note) {
+                                open = Some(note.id.clone());
+                            }
                         }
                     }
                 }
             });
+        if let Some(id) = go {
+            if let Place::Folder(Some(parent)) = &self.place {
+                self.expanded.insert(parent.clone());
+            }
+            self.place = Place::Folder(Some(id));
+            self.reload(&ctx, &client);
+        }
         if let Some(id) = open {
             self.open_note(&ctx, &client, &id);
         }
     }
 
-    fn note_row(
-        &mut self,
-        ui: &mut egui::Ui,
-        env: &mut Env,
-        note: &NoteSummary,
-        selected: bool,
-    ) -> bool {
-        let title = if note.title.is_empty() {
-            tr("Sans titre", "Untitled").to_owned()
-        } else {
-            note.title.clone()
-        };
-        let subtitle = [
-            note.folder_name.clone().unwrap_or_default(),
-            note.preview.clone(),
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-        let glyph = if note.pinned {
-            Icon::Pin
-        } else {
-            Icon::FileText
-        };
-        let resp = ui::row_sensing(
-            ui,
-            glyph,
-            &title,
-            &subtitle,
-            selected,
-            Sense::click_and_drag(),
-        );
-        drag_note(&resp, note, &title);
-        let clicked = resp.clicked();
-        self.note_menu(&resp, env, note);
-        clicked
-    }
-
-    fn note_card(
-        &mut self,
-        ui: &mut egui::Ui,
-        env: &mut Env,
-        note: &NoteSummary,
-        selected: bool,
-        width: f32,
-    ) -> bool {
-        let c = pal();
-        let (rect, resp) = ui.allocate_exact_size(vec2(width, 88.0), Sense::click_and_drag());
-        let p = ui.painter_at(rect);
-        p.rect_filled(
-            rect,
-            CornerRadius::same(12),
-            if selected {
-                c.selected
-            } else if resp.hovered() {
-                c.fill_hover
-            } else {
-                c.panel
-            },
-        );
-        let inner = rect.shrink(14.0);
-        let title = if note.title.is_empty() {
-            tr("Sans titre", "Untitled")
-        } else {
-            &note.title
-        };
-        let mut job = egui::text::LayoutJob::simple(
-            title.to_owned(),
-            egui::FontId::new(14.0, theme::medium()),
-            c.text,
-            (inner.width() - if note.pinned { 22.0 } else { 0.0 }).max(1.0),
-        );
-        job.wrap.max_rows = 2;
-        let label = p.layout_job(job);
-        let y = rect.center().y - label.size().y / 2.0;
-        p.galley(egui::pos2(inner.left(), y), label, c.text);
-        if note.pinned {
-            p.text(
-                inner.right_center(),
-                egui::Align2::RIGHT_CENTER,
-                Icon::Pin.unicode().to_string(),
-                egui::FontId::new(14.0, theme::icons()),
-                c.accent,
-            );
-        }
-        let resp = resp.on_hover_text(title);
-        drag_note(&resp, note, &note.title);
-        let clicked = resp.clicked();
-        self.note_menu(&resp, env, note);
-        clicked
+    /// A note in the list or the gallery can be dragged and has a menu: true when clicked.
+    fn note_actions(&mut self, resp: &egui::Response, env: &mut Env, note: &NoteSummary) -> bool {
+        drag_note(resp, note, note_list::title_of(note));
+        self.note_menu(resp, env, note);
+        resp.clicked()
     }
 
     fn note_menu(&mut self, resp: &egui::Response, env: &mut Env, note: &NoteSummary) {
@@ -1445,6 +1418,110 @@ fn pick_image(
         let attachment: Value = c.upload(&query, mime, &bytes)?;
         Ok(attachment["id"].as_str().map(str::to_owned))
     })
+}
+
+/// A column's title, centred, with room for one button on each side.
+fn header(
+    ui: &mut egui::Ui,
+    title: &str,
+    left: impl FnOnce(&mut egui::Ui),
+    right: impl FnOnce(&mut egui::Ui),
+) {
+    let rect = ui.allocate_space(vec2(ui.available_width(), 32.0)).1;
+    ui.put(
+        rect.shrink2(vec2(36.0, 0.0)),
+        egui::Label::new(theme::title(title)).truncate(),
+    );
+    let side = |ui: &mut egui::Ui, salt: &str, layout| {
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(salt)
+                .max_rect(rect)
+                .layout(layout),
+        )
+    };
+    left(&mut side(
+        ui,
+        "header-left",
+        egui::Layout::left_to_right(egui::Align::Center),
+    ));
+    right(&mut side(
+        ui,
+        "header-right",
+        egui::Layout::right_to_left(egui::Align::Center),
+    ));
+}
+
+/// A folder: indented by depth, its icon and name, and at the end the arrow that unfolds it
+/// (`open` is None without subfolders). Returns the row and whether the arrow was clicked.
+fn folder_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    depth: usize,
+    open: Option<bool>,
+    selected: bool,
+) -> (egui::Response, bool) {
+    let c = pal();
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    // The arrow is added after the row, so it takes its own clicks.
+    let arrow = open.map(|open| {
+        let area = Rect::from_min_max(egui::pos2(rect.right() - 32.0, rect.top()), rect.max);
+        let tip = if open {
+            tr("Replier", "Collapse")
+        } else {
+            tr("Déplier", "Expand")
+        };
+        let arrow = ui.interact(area, resp.id.with("arrow"), Sense::click());
+        arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+        (arrow.on_hover_text(tip), open)
+    });
+    let painter = ui.painter_at(rect);
+    let hovered = resp.hovered() || arrow.as_ref().is_some_and(|(a, _)| a.hovered());
+    if selected || hovered {
+        let fill = if selected { c.selected } else { c.fill_hover };
+        painter.rect_filled(rect, CornerRadius::same(8), fill);
+    }
+    let icon = |at: egui::Pos2, glyph: Icon, color| {
+        painter.text(
+            at,
+            egui::Align2::CENTER_CENTER,
+            glyph.unicode().to_string(),
+            egui::FontId::new(16.0, theme::icons()),
+            color,
+        );
+    };
+    let left = rect.left() + 20.0 + depth.min(6) as f32 * 16.0;
+    let glyph = if open == Some(true) {
+        Icon::FolderOpen
+    } else {
+        Icon::Folder
+    };
+    icon(egui::pos2(left, rect.center().y), glyph, c.accent);
+    if let Some((arrow, open)) = &arrow {
+        let glyph = if *open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        };
+        icon(arrow.rect.center(), glyph, c.muted);
+    }
+    let x = left + 18.0;
+    let end = rect.right() - if open.is_some() { 32.0 } else { 8.0 };
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name.to_owned(),
+        egui::FontId::new(14.0, theme::medium()),
+        c.text,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((end - x).max(1.0));
+    let galley = painter.layout_job(job);
+    painter.galley(
+        egui::pos2(x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        c.text,
+    );
+    (resp, arrow.is_some_and(|(a, _)| a.clicked()))
 }
 
 fn pane_name(pane: u8) -> &'static str {

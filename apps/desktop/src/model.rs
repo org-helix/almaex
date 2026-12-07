@@ -138,6 +138,8 @@ pub struct NoteSummary {
     pub preview: String,
     #[serde(default)]
     pub folder_name: Option<String>,
+    #[serde(default)]
+    pub updated_at: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

@@ -1,17 +1,13 @@
-//! The Helix signature of openhelix.dev: the pixel sunset in a card, two-tone headlines,
-//! dark panels with the horizon band, and entrances that rise one after another.
+//! The Helix signature of openhelix.dev: the pixel sunset backdrop, two-tone headlines,
+//! and entrances that rise one after another.
 
 use crate::sunset;
 use crate::theme::{self, pal};
 use eframe::egui::{
-    self, Color32, CornerRadius, Mesh, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2,
+    self, Color32, CornerRadius, Mesh, Pos2, Rect, RichText, Stroke, Ui, pos2, vec2,
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const INK: Color32 = Color32::from_rgb(0x32, 0x29, 0x21);
-const RUST: Color32 = Color32::from_rgb(0x86, 0x3B, 0x24);
-const RED: Color32 = Color32::from_rgb(0xB2, 0x4E, 0x30);
-const BLUSH: Color32 = Color32::from_rgb(0xDC, 0xAF, 0xA2);
 /// The backdrop's opacity and blur, from the settings (f32 bits).
 static BACKDROP_OPACITY: AtomicU32 = AtomicU32::new(0);
 static BACKDROP_BLUR: AtomicU32 = AtomicU32::new(0);
@@ -150,7 +146,10 @@ impl Splash {
         let tile = Rect::from_center_size(centre, vec2(side, side));
         let r = 28.0 * grow;
         let a = intro(0.0) * fade;
-        p.rect_filled(tile, CornerRadius::same(r as u8), INK.gamma_multiply(a));
+        let sky = sunset::Colors::of(theme::tint()).sky;
+        let [night, red, blush] =
+            [sky[0], sky[4], sky[5]].map(|[r, g, b]| Color32::from_rgb(r, g, b));
+        p.rect_filled(tile, CornerRadius::same(r as u8), night.gamma_multiply(a));
         let waiting = 0.18 + 0.47 * (1.0 - (-t * 1.1).exp());
         let level = waiting + (1.06 - waiting) * ease(out / 0.5);
         let wt = if anim { t } else { 0.0 };
@@ -160,7 +159,7 @@ impl Splash {
             level + 0.06,
             wt * 0.9 + 1.7,
             5.0 * grow,
-            BLUSH.gamma_multiply(0.5 * a),
+            blush.gamma_multiply(0.5 * a),
             Color32::TRANSPARENT,
         ));
         p.add(liquid(
@@ -169,8 +168,8 @@ impl Splash {
             level,
             wt,
             5.0 * grow,
-            RED.gamma_multiply(a),
-            BLUSH.gamma_multiply(0.8 * a),
+            red.gamma_multiply(a),
+            blush.gamma_multiply(0.8 * a),
         ));
         let b = intro(0.15) * fade;
         p.text(
@@ -311,74 +310,6 @@ pub fn section_hero(ui: &mut Ui, eyebrow: &str, lead: &str, accent: &str) {
         });
     });
     ui.add_space(12.0);
-}
-
-/// A dark panel with the brand gradient along its bottom, as a horizon (`--gradient-horizon`).
-pub fn horizon_panel(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    const BAND: f32 = 120.0;
-    let start = ui.cursor().min;
-    let width = ui.available_width();
-    // The content first, to know the panel's height; the background goes under it.
-    let bg = ui.painter().add(egui::Shape::Noop);
-    let inner = ui.scope_builder(
-        egui::UiBuilder::new().max_rect(Rect::from_min_size(
-            start + vec2(24.0, 24.0),
-            vec2(width - 48.0, f32::INFINITY),
-        )),
-        |ui| {
-            add(ui);
-        },
-    );
-    let rect = Rect::from_min_size(
-        start,
-        vec2(width, inner.response.rect.height() + 24.0 + BAND),
-    );
-    let mut shapes = vec![egui::Shape::rect_filled(rect, CornerRadius::same(16), INK)];
-    // The band: ink, rust, red, then blush at the very bottom.
-    let stops = [(0.0, INK), (0.5, RUST), (0.8, RED), (1.0, BLUSH)];
-    let band = Rect::from_min_max(pos2(rect.left(), rect.bottom() - BAND), rect.max);
-    let mut mesh = Mesh::default();
-    for pair in stops.windows(2) {
-        let (t0, c0) = pair[0];
-        let (t1, c1) = pair[1];
-        let y0 = band.top() + band.height() * t0;
-        let y1 = band.top() + band.height() * t1;
-        let i = mesh.vertices.len() as u32;
-        for (p, c) in [
-            (pos2(band.left(), y0), c0),
-            (pos2(band.right(), y0), c0),
-            (pos2(band.right(), y1), c1),
-            (pos2(band.left(), y1), c1),
-        ] {
-            mesh.colored_vertex(p, c);
-        }
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i, i + 2, i + 3);
-    }
-    // Rounded bottom corners: the band is clipped by a mask drawn in the canvas colour.
-    shapes.push(egui::Shape::mesh(mesh));
-    for corner in [band.left_bottom(), band.right_bottom()] {
-        shapes.push(corner_mask(
-            corner,
-            corner.x > band.center().x,
-            pal().canvas,
-        ));
-    }
-    ui.painter().set(bg, egui::Shape::Vec(shapes));
-    ui.allocate_rect(rect, Sense::hover());
-}
-
-/// Fills the outside of a 16 px rounded corner with the background colour.
-fn corner_mask(corner: Pos2, right: bool, color: Color32) -> egui::Shape {
-    let r = 16.0;
-    let sx = if right { -1.0 } else { 1.0 };
-    let centre = pos2(corner.x + sx * r, corner.y - r);
-    let mut points = vec![corner];
-    for i in 0..=8 {
-        let a = std::f32::consts::FRAC_PI_2 * i as f32 / 8.0;
-        points.push(pos2(centre.x - sx * r * a.sin(), centre.y + r * a.cos()));
-    }
-    egui::Shape::convex_polygon(points, color, Stroke::NONE)
 }
 
 /// 0 → 1 as an element rises into view after `delay` seconds (the site's `ds-rise`), from the

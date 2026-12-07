@@ -1,6 +1,8 @@
 //! The Helix pixel-art sunset of openhelix.dev, ported from `packages/shared/src/sunset.ts`
 //! (itself the website's `pixel-sunset.ts`), and drawn as a texture with crisp pixels.
+//! The Sunset theme keeps the website's colours; the others repaint the scene with theirs.
 
+use crate::theme::{self, Tint};
 use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
 
 type Rgb = [u8; 3];
@@ -8,16 +10,48 @@ type Rgb = [u8; 3];
 const fn hex(v: u32) -> Rgb {
     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
-const SKY: [Rgb; 6] = [
-    hex(0x322921),
-    hex(0x5c3223),
-    hex(0x863b24),
-    hex(0x9c452a),
-    hex(0xb24e30),
-    hex(0xdcafa2),
-];
-const SUN: [Rgb; 4] = [hex(0xfaf6ed), hex(0xfaf6ed), hex(0xecd3cb), hex(0xdcafa2)];
-const HILLS: [Rgb; 3] = [hex(0x583122), hex(0x432d22), hex(0x322921)];
+/// The scene's colours: the sky from top to horizon, the sun from top to bottom, and the
+/// hills from far to near.
+pub struct Colors {
+    pub sky: [Rgb; 6],
+    sun: [Rgb; 4],
+    hills: [Rgb; 3],
+}
+
+const CREAM: Rgb = hex(0xfaf6ed);
+const SUNSET: Colors = Colors {
+    sky: [
+        hex(0x322921),
+        hex(0x5c3223),
+        hex(0x863b24),
+        hex(0x9c452a),
+        hex(0xb24e30),
+        hex(0xdcafa2),
+    ],
+    sun: [CREAM, CREAM, hex(0xecd3cb), hex(0xdcafa2)],
+    hills: [hex(0x583122), hex(0x432d22), hex(0x322921)],
+};
+
+impl Colors {
+    pub fn of(tint: Tint) -> Colors {
+        if tint == Tint::Sunset {
+            return SUNSET;
+        }
+        let [dark, light] = tint.palettes();
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        let (night, deep) = (rgb(dark.panel), rgb(dark.selected));
+        let (hover, accent) = (rgb(dark.accent_hover), rgb(dark.accent));
+        let pale = rgb(light.selected);
+        // The theme's own "blush": the glow along the horizon.
+        let glow = mix(rgb(dark.highlight), pale, 0.4);
+        Colors {
+            sky: [night, deep, hover, mix(hover, accent, 0.5), accent, glow],
+            sun: [CREAM, CREAM, pale, glow],
+            hills: [mix(deep, night, 0.1), mix(deep, night, 0.55), night],
+        }
+    }
+}
+
 const STARS: [Rgb; 2] = [hex(0x918f89), hex(0xfaf6ed)];
 const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 /// Clouds: height (0..1), width (share of the scene), speed (pixels a second), start.
@@ -68,7 +102,8 @@ pub fn for_hour(hour: u32, horizon: f64, sun_r: f64) -> Options {
 
 /// The scene, `w` × `h` logical pixels (`sunsetPixels` of the shared package).
 /// The scene at animation `step` (8 steps a second; 0 for a still picture).
-pub fn pixels(w: usize, h: usize, o: Options, step: u64) -> Vec<Rgb> {
+pub fn pixels(w: usize, h: usize, o: Options, step: u64, colors: &Colors) -> Vec<Rgb> {
+    let Colors { sky, sun, hills } = colors;
     let mut data = vec![[0u8; 3]; w * h];
     if w == 0 || h == 0 {
         return data;
@@ -86,12 +121,12 @@ pub fn pixels(w: usize, h: usize, o: Options, step: u64) -> Vec<Rgb> {
     for y in 0..hi {
         for x in 0..wi {
             let t = ((y as f64 / horizon as f64 - 0.32) / 0.68).clamp(0.0, 1.0)
-                * (SKY.len() - 1) as f64;
-            let i = (t.floor() as i64).min(SKY.len() as i64 - 2);
+                * (sky.len() - 1) as f64;
+            let i = (t.floor() as i64).min(sky.len() as i64 - 2);
             let f = t - i as f64;
             let dither = (BAYER[(y % 4) as usize][(x % 4) as usize] as f64 + 0.5) / 16.0;
             let q = ((f * 4.0 + dither).floor()).clamp(0.0, 4.0) / 4.0;
-            put(x, y, mix(at(&SKY, i), at(&SKY, i + 1), q));
+            put(x, y, mix(at(sky, i), at(sky, i + 1), q));
         }
     }
     // 2. Stars: sparse, mostly dim, a few warm.
@@ -131,7 +166,7 @@ pub fn pixels(w: usize, h: usize, o: Options, step: u64) -> Vec<Rgb> {
         if rel > 0.55 && (y + (step / 3) as i64).rem_euclid(gap) == 0 {
             continue;
         }
-        let color = at(&SUN, (rel * 4.0).floor() as i64);
+        let color = at(sun, (rel * 4.0).floor() as i64);
         let mut x = (sun_x as f64 - rr).floor() as i64;
         while x as f64 <= sun_x as f64 + rr {
             put(x, y, color);
@@ -156,18 +191,18 @@ pub fn pixels(w: usize, h: usize, o: Options, step: u64) -> Vec<Rgb> {
             for dy in 0..top {
                 let y = y0 - dy;
                 let shade = if dy == top - 1 {
-                    mix(SUN[2], SKY[5], 0.3)
+                    mix(sun[2], sky[5], 0.3)
                 } else if dy == 0 {
-                    mix(SKY[3], SKY[2], 0.5)
+                    mix(sky[3], sky[2], 0.5)
                 } else {
-                    mix(SKY[4], SKY[5], 0.35 + 0.1 * n as f64)
+                    mix(sky[4], sky[5], 0.35 + 0.1 * n as f64)
                 };
                 put(x0 + dx, y, shade);
             }
         }
     }
     // 5. Hills: three stepped-noise silhouettes, small trees on the nearest one.
-    for (layer, color) in HILLS.iter().enumerate() {
+    for (layer, color) in hills.iter().enumerate() {
         let l = layer as i64;
         let base = horizon + (h as f64 * (0.02 + layer as f64 * 0.07)).floor() as i64;
         let amplitude = h as f64 * (0.06 + layer as f64 * 0.03);
@@ -223,17 +258,25 @@ pub fn texture(
         (sun_r * 100.0) as i32,
         blur,
     ));
-    let cached = ctx.data(|d| d.get_temp::<(TextureHandle, u64, u32)>(key));
+    let tint = theme::tint();
+    let cached = ctx.data(|d| d.get_temp::<(TextureHandle, u64, u32, Tint)>(key));
     if moving {
         ctx.request_repaint_after(std::time::Duration::from_millis(125));
     }
-    if let Some((t, s, hr)) = &cached
+    if let Some((t, s, hr, last)) = &cached
         && *s == step
         && *hr == hour
+        && *last == tint
     {
         return t.clone();
     }
-    let mut px = pixels(w, h, for_hour(hour, horizon, sun_r), step);
+    let mut px = pixels(
+        w,
+        h,
+        for_hour(hour, horizon, sun_r),
+        step,
+        &Colors::of(tint),
+    );
     blur_box(&mut px, w, h, blur);
     // Blurred, the pixels are smoothed too; sharp, they stay square.
     let filter = if blur > 0 {
@@ -254,7 +297,7 @@ pub fn texture(
         }
         None => ctx.load_texture(format!("sunset-{w}x{h}"), image, filter),
     };
-    ctx.data_mut(|d| d.insert_temp(key, (t.clone(), step, hour)));
+    ctx.data_mut(|d| d.insert_temp(key, (t.clone(), step, hour, tint)));
     t
 }
 
@@ -299,6 +342,7 @@ mod tests {
                 stars: 0.0006,
             },
             0,
+            &SUNSET,
         );
         assert_eq!(px[0], hex(0x322921));
         assert_eq!(px[(32 - 4) * w + 40], hex(0xfaf6ed));
@@ -326,7 +370,17 @@ mod tests {
             sun_r: 0.13,
             stars: 0.0,
         };
-        assert_ne!(pixels(120, 60, o, 0), pixels(120, 60, o, 40));
+        assert_ne!(
+            pixels(120, 60, o, 0, &SUNSET),
+            pixels(120, 60, o, 40, &SUNSET)
+        );
+    }
+
+    #[test]
+    fn each_theme_has_its_own_sky() {
+        let skies: std::collections::HashSet<_> =
+            Tint::ALL.iter().map(|&t| Colors::of(t).sky).collect();
+        assert_eq!(skies.len(), Tint::ALL.len());
     }
 }
 
@@ -338,7 +392,7 @@ fn frames() {
     let dir = std::env::var("HELIX_FRAMES_DIR").unwrap();
     let (w, h) = (88, 88);
     for step in 0..64 {
-        let px = pixels(w, h, for_hour(18, 0.72, 0.32), step);
+        let px = pixels(w, h, for_hour(18, 0.72, 0.32), step, &SUNSET);
         let img = image::RgbImage::from_raw(w as u32, h as u32, px.concat()).unwrap();
         img.save(format!("{dir}/f{step:03}.png")).unwrap();
     }

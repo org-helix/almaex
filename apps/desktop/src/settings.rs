@@ -77,101 +77,7 @@ impl SettingsPage {
                 }
                 self.password.show(ui, env.client);
                 ui.add_space(12.0);
-                ui::card(ui, |ui| {
-                    ui.label(theme::eyebrow(tr("Apparence", "Appearance")));
-                    ui.horizontal(|ui| {
-                        if ui::chip(ui, tr("Sombre", "Dark"), env.settings.dark).clicked()
-                            && !env.settings.dark
-                        {
-                            env.settings.dark = true;
-                            theme::apply(&ctx, true);
-                        }
-                        if ui::chip(ui, tr("Clair", "Light"), !env.settings.dark).clicked()
-                            && env.settings.dark
-                        {
-                            env.settings.dark = false;
-                            theme::apply(&ctx, false);
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(theme::eyebrow(tr("Couleurs", "Colours")));
-                    ui.horizontal_wrapped(|ui| {
-                        for tint in theme::Tint::ALL {
-                            let c = pal();
-                            let selected = env.settings.tint == tint;
-                            let color = tint.swatch(c.dark);
-                            let swatch =
-                                egui::Atom::paint(egui::Vec2::splat(10.0), move |ui, a| {
-                                    ui.painter().circle_filled(a.rect.center(), 5.0, color);
-                                });
-                            let label = RichText::new(tint.label())
-                                .family(theme::medium())
-                                .color(c.text);
-                            let button = egui::Button::new((swatch, label))
-                                .wrap_mode(egui::TextWrapMode::Extend)
-                                .selected(selected)
-                                .fill(if selected { c.selected } else { c.fill })
-                                .corner_radius(255)
-                                .min_size(egui::vec2(0.0, 32.0));
-                            if ui.add(button).clicked() {
-                                env.settings.tint = tint;
-                                theme::set_tint(&ctx, tint);
-                            }
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(theme::eyebrow(tr("Langue", "Language")));
-                    ui.horizontal(|ui| {
-                        for lang in [Lang::Fr, Lang::En] {
-                            if ui::chip(ui, lang.native_name(), env.settings.lang == lang).clicked()
-                            {
-                                env.settings.lang = lang;
-                                i18n::set_lang(lang);
-                            }
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(theme::eyebrow(tr("Animations", "Animations")));
-                    ui.horizontal(|ui| {
-                        for (value, label) in [
-                            (None, tr("Comme le système", "Like the system")),
-                            (Some(true), tr("Oui", "On")),
-                            (Some(false), tr("Non", "Off")),
-                        ] {
-                            if ui::chip(ui, label, env.settings.motion == value).clicked() {
-                                env.settings.motion = value;
-                                motion::set_enabled(
-                                    &ctx,
-                                    value.unwrap_or_else(motion::system_allows_motion),
-                                );
-                            }
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(theme::eyebrow(tr(
-                        "Coucher de soleil en fond",
-                        "Sunset backdrop",
-                    )));
-                    ui.add(
-                        egui::Slider::new(&mut env.settings.backdrop_opacity, 0.0..=1.0)
-                            .text(tr("Opacité", "Opacity"))
-                            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
-                    );
-                    ui.add(
-                        egui::Slider::new(&mut env.settings.backdrop_blur, 0.0..=6.0)
-                            .step_by(1.0)
-                            .integer()
-                            .text(tr("Flou", "Blur")),
-                    );
-                    ui.add_space(6.0);
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 120.0),
-                        egui::Sense::hover(),
-                    );
-                    crate::brand::backdrop(ui, rect);
-                });
-                ui.add_space(12.0);
-                principles(ui);
+                ui::card(ui, |ui| appearance(ui, env));
                 ui.add_space(12.0);
                 if theme::ghost_button(
                     ui,
@@ -203,59 +109,113 @@ impl SettingsPage {
     }
 }
 
-/// The site's Principles block: a big 0 on a dark panel, the horizon along its bottom.
-fn principles(ui: &mut egui::Ui) {
-    use crate::brand::{AMBER, AMBER_MUTED, horizon_panel};
-    horizon_panel(ui, |ui| {
-        ui.label(
-            RichText::new(tr("Principes", "Principles"))
-                .family(theme::medium())
-                .size(12.0)
-                .color(AMBER_MUTED),
+/// One setting per line, its name on the left and its control on the right, as in a system's
+/// settings. Controls are laid out from the right: their choices are listed last first.
+fn appearance(ui: &mut egui::Ui, env: &mut Env) {
+    let ctx = ui.ctx().clone();
+    ui.label(theme::eyebrow(tr("Apparence", "Appearance")));
+
+    let mut dark = env.settings.dark;
+    setting(ui, tr("Mode", "Mode"), |ui| {
+        ui::segmented(
+            ui,
+            &mut dark,
+            &[(false, tr("Clair", "Light")), (true, tr("Sombre", "Dark"))],
         );
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("0")
-                    .family(theme::display())
-                    .size(88.0)
-                    .color(AMBER),
-            );
-            ui.label(
-                RichText::new(tr(
-                    "pisteur, pub ou dépendance.",
-                    "trackers, ads or lock-in.",
-                ))
-                .size(16.0)
-                .color(AMBER),
-            );
-        });
-        let items = [
-            (
-                tr("Sur votre serveur", "On your server"),
-                tr(
-                    "Vos notes, votre planning et vos systèmes restent chez vous.",
-                    "Your notes, planning and systems stay with you.",
-                ),
-            ),
-            (
-                tr("Sans compte Helix", "No Helix account"),
-                tr(
-                    "Personne d’autre que vous n’a besoin de savoir que vous étudiez.",
-                    "Nobody but you needs to know you study.",
-                ),
-            ),
-            (
-                tr("Libre", "Open source"),
-                tr(
-                    "Le code est ouvert : chacun peut le lire, le modifier et le faire tourner.",
-                    "Anyone can read, change and run the code.",
-                ),
-            ),
-        ];
-        for (title, text) in items {
-            ui.separator();
-            ui.label(RichText::new(title).family(theme::medium()).color(AMBER));
-            ui.label(RichText::new(text).size(13.0).color(AMBER_MUTED));
+    });
+    if dark != env.settings.dark {
+        env.settings.dark = dark;
+        theme::apply(&ctx, dark);
+    }
+
+    ui.separator();
+    let name = format!(
+        "{} · {}",
+        tr("Couleur", "Colour"),
+        env.settings.tint.label()
+    );
+    setting(ui, &name, |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for tint in theme::Tint::ALL.into_iter().rev() {
+            if swatch(ui, tint, env.settings.tint == tint).clicked() {
+                env.settings.tint = tint;
+                theme::set_tint(&ctx, tint);
+            }
         }
     });
+
+    ui.separator();
+    let mut lang = env.settings.lang;
+    setting(ui, tr("Langue", "Language"), |ui| {
+        let options = [Lang::En, Lang::Fr].map(|l| (l, l.native_name()));
+        ui::segmented(ui, &mut lang, &options);
+    });
+    if lang != env.settings.lang {
+        env.settings.lang = lang;
+        i18n::set_lang(lang);
+    }
+
+    ui.separator();
+    let mut moving = env.settings.motion;
+    setting(ui, tr("Animations", "Animations"), |ui| {
+        ui::segmented(
+            ui,
+            &mut moving,
+            &[
+                (Some(false), tr("Non", "Off")),
+                (Some(true), tr("Oui", "On")),
+                (None, tr("Système", "System")),
+            ],
+        );
+    });
+    if moving != env.settings.motion {
+        env.settings.motion = moving;
+        motion::set_enabled(&ctx, moving.unwrap_or_else(motion::system_allows_motion));
+    }
+
+    ui.separator();
+    setting(ui, tr("Opacité du fond", "Backdrop opacity"), |ui| {
+        ui.add(
+            egui::Slider::new(&mut env.settings.backdrop_opacity, 0.0..=1.0)
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+        );
+    });
+    ui.separator();
+    setting(ui, tr("Flou du fond", "Backdrop blur"), |ui| {
+        ui.add(
+            egui::Slider::new(&mut env.settings.backdrop_blur, 0.0..=6.0)
+                .step_by(1.0)
+                .integer(),
+        );
+    });
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 120.0),
+        egui::Sense::hover(),
+    );
+    crate::brand::backdrop(ui, rect);
+}
+
+fn setting(ui: &mut egui::Ui, name: &str, control: impl FnOnce(&mut egui::Ui)) {
+    egui::Sides::new().height(44.0).show(
+        ui,
+        |ui| ui.label(RichText::new(name).color(pal().text)),
+        control,
+    );
+}
+
+/// A colour theme as a dot, ringed when chosen; its name on hover and for screen readers.
+fn swatch(ui: &mut egui::Ui, tint: theme::Tint, selected: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(26.0), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, tint.label())
+    });
+    let c = pal();
+    ui.painter()
+        .circle_filled(rect.center(), 8.0, tint.swatch(c.dark));
+    if selected || response.hovered() || response.has_focus() {
+        let color = if selected { c.text } else { c.muted };
+        ui.painter()
+            .circle_stroke(rect.center(), 12.0, egui::Stroke::new(1.5, color));
+    }
+    response.on_hover_text(tint.label())
 }

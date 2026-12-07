@@ -245,6 +245,18 @@ pub fn pal() -> &'static Palette {
     }
 }
 
+/// The colour theme in use.
+pub fn tint() -> Tint {
+    Tint::ALL[TINT.load(Ordering::Relaxed) as usize]
+}
+
+impl Tint {
+    /// Its dark and light palettes, whichever mode is on.
+    pub fn palettes(self) -> &'static [Palette; 2] {
+        &PALETTES[self as usize]
+    }
+}
+
 /// Switch to another colour theme.
 pub fn set_tint(ctx: &egui::Context, tint: Tint) {
     TINT.store(tint as u8, Ordering::Relaxed);
